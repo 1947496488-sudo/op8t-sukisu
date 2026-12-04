@@ -43,8 +43,17 @@ jobs:
       - name: Integrate SukiSU
         run: |
           cd kernel
-          curl -LSs "https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU-Ultra/main/kernel/setup.sh" -o /tmp/sukisu.sh
-          bash /tmp/sukisu.sh
+          curl -LSsf "https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU-Ultra/main/kernel/setup.sh" -o /tmp/sukisu.sh
+          echo "--- setup.sh head ---"
+          head -n 5 /tmp/sukisu.sh
+          timeout 900 bash /tmp/sukisu.sh 483a39c7ac || echo "SETUP_EXIT=$?"
+          echo "--- check kernelsu dir ---"
+          if [ -d drivers/kernelsu ]; then
+            echo "kernelsu dir present"
+          else
+            echo "::error::drivers/kernelsu missing - setup.sh failed or timed out"
+            exit 1
+          fi
           {
             echo ""
             echo "CONFIG_KSU=y"
@@ -107,3 +116,4 @@ jobs:
         with:
           name: build-log
           path: /tmp/build.log
+
