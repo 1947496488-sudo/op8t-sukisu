@@ -1,0 +1,109 @@
+name: Build SukiSU - OnePlus 8T (kona)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 300
+
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
+          sudo swapoff -a || true
+          df -h /
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache cpio curl flex git kmod \
+            libelf-dev libssl-dev lld llvm python3 rsync unzip wget zip \
+            zstd liblz4-tool gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
+          sudo apt-get install -y python2 || true
+          if command -v python2 >/dev/null 2>&1; then sudo ln -sf "$(command -v python2)" /usr/bin/python; fi
+          python --version || true
+
+      - name: Fetch prebuilt clang (LineageOS r416183b)
+        run: |
+          git clone --depth=1 -b lineage-20.0 \
+            https://github.com/LineageOS/android_prebuilts_clang_kernel_linux-x86_clang-r416183b.git "$HOME/clang"
+          "$HOME/clang/bin/clang" --version
+          echo "$HOME/clang/bin" >> "$GITHUB_PATH"
+
+      - name: Clone kernel source (op8t tree with oplus modules)
+        run: |
+          git clone --depth=1 -b op8t \
+            https://github.com/toraidl/android_kernel_oneplus_sm8250.git kernel
+
+      - name: Integrate SukiSU
+        run: |
+          cd kernel
+          curl -LSs "https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU-Ultra/main/kernel/setup.sh" -o /tmp/sukisu.sh
+          bash /tmp/sukisu.sh
+          {
+            echo ""
+            echo "CONFIG_KSU=y"
+            echo "CONFIG_KPROBES=y"
+            echo "CONFIG_KALLSYMS=y"
+            echo "CONFIG_KALLSYMS_ALL=y"
+            echo "CONFIG_OVERLAY_FS=y"
+          } >> arch/arm64/configs/vendor/kona-perf_defconfig
+          tail -n 12 arch/arm64/configs/vendor/kona-perf_defconfig
+
+      - name: Configure
+        run: |
+          cd kernel
+          yes "" | make O=out ARCH=arm64 \
+            CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- \
+            vendor/kona-perf_defconfig
+          scripts/config --file out/.config \
+            -d LTO_CLANG -d LTO_CLANG_THIN -d LTO_CLANG_FULL \
+            -e KSU -e KPROBES -e KALLSYMS -e KALLSYMS_ALL -e OVERLAY_FS
+          yes "" | make O=out ARCH=arm64 olddefconfig
+          grep -E "CONFIG_KSU|CONFIG_KPROBES|CONFIG_KALLSYMS_ALL" out/.config || true
+
+      - name: Build kernel
+        run: |
+          set +e
+          cd kernel
+          yes "" | make -j"$(nproc)" O=out ARCH=arm64 \
+            CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- \
+            KCFLAGS="-w" 2>&1 | tee /tmp/build.log
+          status=${PIPESTATUS[1]}
+          echo "=== BUILD EXIT CODE: $status ==="
+          echo "=== LAST ERRORS ==="
+          grep -n -E "error:|Error [0-9]+|fatal error" /tmp/build.log | tail -n 60 || true
+          echo "=== END ERRORS ==="
+          if [ "$status" -ne 0 ]; then
+            grep -E "error:|Error [0-9]+|fatal error" /tmp/build.log | tail -n 15 | while IFS= read -r line; do
+              echo "::error title=build::${line}"
+            done
+          fi
+          test -f out/arch/arm64/boot/Image
+
+      - name: Package
+        run: |
+          cp kernel/out/arch/arm64/boot/Image ./Image
+          sha256sum Image > Image.sha256
+          cat Image.sha256
+          ls -l Image
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Image-op8t-sukisu
+          path: |
+            Image
+            Image.sha256
+
+      - name: Upload log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: /tmp/build.log
