@@ -40,20 +40,27 @@ jobs:
           git clone --depth=1 -b op8t \
             https://github.com/toraidl/android_kernel_oneplus_sm8250.git kernel
 
-      - name: Integrate SukiSU
+      - name: Integrate SukiSU (manual, no setup.sh)
         run: |
+          set -e
+          echo "=== clone KernelSU kernel sources (shallow) ==="
+          timeout 600 git clone --depth=1 https://github.com/SukiSU-Ultra/SukiSU-Ultra.git /tmp/ksu \
+            || { echo "::error::clone SukiSU failed"; exit 1; }
+          ls /tmp/ksu/kernel/drivers/kernelsu | head -n 5
+
+          echo "=== copy driver into kernel tree ==="
           cd kernel
-          curl -LSsf "https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU-Ultra/main/kernel/setup.sh" -o /tmp/sukisu.sh
-          echo "--- setup.sh head ---"
-          head -n 5 /tmp/sukisu.sh
-          timeout 900 bash /tmp/sukisu.sh 483a39c7ac || echo "SETUP_EXIT=$?"
-          echo "--- check kernelsu dir ---"
-          if [ -d drivers/kernelsu ]; then
-            echo "kernelsu dir present"
-          else
-            echo "::error::drivers/kernelsu missing - setup.sh failed or timed out"
-            exit 1
-          fi
+          cp -r /tmp/ksu/kernel/drivers/kernelsu drivers/kernelsu
+
+          echo "=== patch drivers/Kconfig and drivers/Makefile ==="
+          grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig \
+            || sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          grep -q 'obj-$(CONFIG_KSU)' drivers/Makefile \
+            || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
+          tail -n 3 drivers/Kconfig
+          tail -n 2 drivers/Makefile
+
+          echo "=== enable configs in defconfig ==="
           {
             echo ""
             echo "CONFIG_KSU=y"
@@ -62,8 +69,10 @@ jobs:
             echo "CONFIG_KALLSYMS_ALL=y"
             echo "CONFIG_OVERLAY_FS=y"
           } >> arch/arm64/configs/vendor/kona-perf_defconfig
-          tail -n 12 arch/arm64/configs/vendor/kona-perf_defconfig
 
+          test -d drivers/kernelsu \
+            || { echo "::error::drivers/kernelsu missing after manual integration"; exit 1; }
+          echo "=== integration done ==="
       - name: Configure
         run: |
           cd kernel
@@ -116,4 +125,5 @@ jobs:
         with:
           name: build-log
           path: /tmp/build.log
+
 
