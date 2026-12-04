@@ -40,17 +40,20 @@ jobs:
           git clone --depth=1 -b op8t \
             https://github.com/toraidl/android_kernel_oneplus_sm8250.git kernel
 
-      - name: Integrate SukiSU (manual, no setup.sh)
+      - name: Integrate SukiSU (manual symlink)
         run: |
           set -e
-          echo "=== clone KernelSU kernel sources (shallow) ==="
-          timeout 600 git clone --depth=1 https://github.com/SukiSU-Ultra/SukiSU-Ultra.git /tmp/ksu \
-            || { echo "::error::clone SukiSU failed"; exit 1; }
-          ls /tmp/ksu/kernel/drivers/kernelsu | head -n 5
-
-          echo "=== copy driver into kernel tree ==="
           cd kernel
-          cp -r /tmp/ksu/kernel/drivers/kernelsu drivers/kernelsu
+          echo "=== shallow clone SukiSU into kernel/KernelSU ==="
+          timeout 600 git clone --depth=1 https://github.com/SukiSU-Ultra/SukiSU-Ultra.git KernelSU \
+            || { echo "::error::clone SukiSU failed"; exit 1; }
+          echo "--- KernelSU/kernel content ---"
+          ls KernelSU/kernel | head -n 10
+
+          echo "=== symlink like setup.sh does ==="
+          ln -sfn ../KernelSU/kernel drivers/kernelsu
+          ls -l drivers/kernelsu
+          ls drivers/kernelsu | head -n 5
 
           echo "=== patch drivers/Kconfig and drivers/Makefile ==="
           grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig \
@@ -70,8 +73,7 @@ jobs:
             echo "CONFIG_OVERLAY_FS=y"
           } >> arch/arm64/configs/vendor/kona-perf_defconfig
 
-          test -d drivers/kernelsu \
-            || { echo "::error::drivers/kernelsu missing after manual integration"; exit 1; }
+          test -d drivers/kernelsu || { echo "::error::symlink missing"; exit 1; }
           echo "=== integration done ==="
       - name: Configure
         run: |
@@ -125,5 +127,6 @@ jobs:
         with:
           name: build-log
           path: /tmp/build.log
+
 
 
